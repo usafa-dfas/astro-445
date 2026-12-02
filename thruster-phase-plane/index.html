@@ -189,6 +189,8 @@ a.btn { text-decoration: none; display: inline-block; }
 .viewport, .pane { position: relative; min-height: 0; background: var(--view); overflow: hidden; }
 #gl, #pp { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
 #pp { touch-action: none; }
+#pp.grab { cursor: grab; }
+#pp.panning { cursor: grabbing; }
 .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .vlabel {
   position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; text-align: center;
@@ -370,6 +372,7 @@ table.modes td { white-space: normal; }
             <dt><kbd>0</kbd> <kbd>T</kbd> <kbd>S</kbd></dt><dd>Iso, top or side view</dd>
             <dt><kbd>P</kbd></dt><dd>Next pane</dd>
             <dt><kbd>Z</kbd></dt><dd>Phase plane: fit, near the origin, wide</dd>
+            <dt>Scroll</dt><dd>Phase plane: zoom about the pointer; over an axis, or with <kbd>Shift</kbd> for the rate axis, one axis only. Drag to pan, double-click to fit</dd>
             <dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Edit run 1, 2 or 3</dd>
           </dl>
         </div>
@@ -1007,26 +1010,44 @@ function phaseRange() {
   }
   return { x: 1.1 * xm, y: 1.15 * wm };
 }
+/* the view: centre (cx, cy) and half-ranges (xr, yr), deg and deg/s; centred on the origin unless the wheel or a drag moved it */
+function phaseView() {
+  if (S.zoom === 'custom' && S.view) return S.view;
+  let { x: xr, y: yr } = phaseRange();
+  if (S.zoom === 'origin') { /* keep the y range in step with the x range near the origin: the steepest line sets the shape */
+    let lam = 0; [0, 1, 2].forEach((r) => { const D = S.runs[r]; if (S.shown[r] && D.law === 'pd' && D.kd > 0) lam = Math.max(lam, D.kp / D.kd); });
+    if (lam > 0) yr = Math.max(yr, 1.3 * lam * xr); }
+  return { cx: 0, cy: 0, xr, yr };
+}
+let PV = null;   // the view last drawn, with its frame, for the wheel and drag
+/* tick labels; very fine steps are shown as multiples of a power of ten, named in the axis title */
+function tickFmt(tk, lo, hi) {
+  if (tk.d <= 4) return { f: (v) => fx(v, tk.d), u: '' };
+  const e = Math.floor(Math.log10(Math.max(Math.abs(lo), Math.abs(hi))));
+  return { f: (v) => fx(v / Math.pow(10, e), Math.max(0, tk.d + e)), u: `, × ${pow10(e)}` };
+}
 function drawPhase() {
   const ctx = pctx2, { W, H } = canvasSetup(ppCv, ctx, COL.view);
   if (!COL.ink) return;
   const m = { l: 62, r: 14, t: 44, b: capH + 40 }, pw = W - m.l - m.r, ph = H - m.t - m.b;
   if (pw < 60 || ph < 60) return;
-  let { x: xr, y: yr } = phaseRange();
-  if (S.zoom === 'origin') { /* keep the y range in step with the x range near the origin: the steepest line sets the shape */
-    let lam = 0; [0, 1, 2].forEach((r) => { const D = S.runs[r]; if (S.shown[r] && D.law === 'pd' && D.kd > 0) lam = Math.max(lam, D.kp / D.kd); });
-    if (lam > 0) yr = Math.max(yr, 1.3 * lam * xr); }
-  const X = (v) => m.l + (v + xr) / (2 * xr) * pw, Yp = (v) => m.t + (yr - v) / (2 * yr) * ph;
+  const { cx, cy, xr, yr } = phaseView();
+  PV = { cx, cy, xr, yr, m, pw, ph };
+  const x0 = cx - xr, x1 = cx + xr, y0 = cy - yr, y1 = cy + yr;
+  const X = (v) => m.l + (v - x0) / (2 * xr) * pw, Yp = (v) => m.t + (y1 - v) / (2 * yr) * ph;
   ctx.font = MONO; ctx.textBaseline = 'middle'; ctx.lineWidth = 1;
-  const xt = ticksOf(-xr, xr, pw / 70), yt = ticksOf(-yr, yr, ph / 34);
+  const xt = ticksOf(x0, x1, pw / 70), yt = ticksOf(y0, y1, ph / 34), xf = tickFmt(xt, x0, x1), yf = tickFmt(yt, y0, y1);
   ctx.strokeStyle = COL.rule; ctx.beginPath();
   xt.v.forEach((v) => { const x = Math.round(X(v)) + 0.5; ctx.moveTo(x, m.t); ctx.lineTo(x, m.t + ph); });
   yt.v.forEach((v) => { const y = Math.round(Yp(v)) + 0.5; ctx.moveTo(m.l, y); ctx.lineTo(m.l + pw, y); });
   ctx.stroke();
-  ctx.strokeStyle = COL.muted; ctx.globalAlpha = 0.7; ctx.beginPath(); ctx.moveTo(m.l, Math.round(Yp(0)) + 0.5); ctx.lineTo(m.l + pw, Math.round(Yp(0)) + 0.5); ctx.moveTo(Math.round(X(0)) + 0.5, m.t); ctx.lineTo(Math.round(X(0)) + 0.5, m.t + ph); ctx.stroke(); ctx.globalAlpha = 1;
-  ctx.fillStyle = COL.muted; ctx.textAlign = 'center'; xt.v.forEach((v) => ctx.fillText(fx(v, xt.d), X(v), m.t + ph + 12));
-  ctx.textAlign = 'right'; yt.v.forEach((v) => ctx.fillText(fx(v, yt.d), m.l - 6, Yp(v)));
-  ctx.textAlign = 'left'; ctx.fillText('pitch rate θ̇, deg/s', 8, m.t - 12); ctx.textAlign = 'right'; ctx.fillText('pitch θ, deg', m.l + pw, m.t + ph + 26);
+  ctx.strokeStyle = COL.muted; ctx.globalAlpha = 0.7; ctx.beginPath();
+  if (y0 <= 0 && y1 >= 0) { ctx.moveTo(m.l, Math.round(Yp(0)) + 0.5); ctx.lineTo(m.l + pw, Math.round(Yp(0)) + 0.5); }
+  if (x0 <= 0 && x1 >= 0) { ctx.moveTo(Math.round(X(0)) + 0.5, m.t); ctx.lineTo(Math.round(X(0)) + 0.5, m.t + ph); }
+  ctx.stroke(); ctx.globalAlpha = 1;
+  ctx.fillStyle = COL.muted; ctx.textAlign = 'center'; xt.v.forEach((v) => ctx.fillText(xf.f(v), X(v), m.t + ph + 12));
+  ctx.textAlign = 'right'; yt.v.forEach((v) => ctx.fillText(yf.f(v), m.l - 6, Yp(v)));
+  ctx.textAlign = 'left'; ctx.fillText(`pitch rate θ̇, deg/s${yf.u}`, 8, m.t - 12); ctx.textAlign = 'right'; ctx.fillText(`pitch θ, deg${xf.u}`, m.l + pw, m.t + ph + 26);
   ctx.save(); ctx.beginPath(); ctx.rect(m.l, m.t, pw, ph); ctx.clip();
   // the background families: c = 1/2 w^2 + 1/2 g sin^2 th - s a th, solved for w
   const a = alpha() * R2D, g = ggA(), N = 240;
@@ -1035,7 +1056,7 @@ function drawPhase() {
     for (const sg of [1, -1]) {
       ctx.beginPath(); let on = false;
       for (let i = 0; i <= N; i++) {
-        const thd = -xr + 2 * xr * i / N, th = thd * D2R, rhs = 2 * (c + s * a * D2R * th) * R2D * R2D - g * Math.sin(th) ** 2 * R2D * R2D;
+        const thd = x0 + 2 * xr * i / N, th = thd * D2R, rhs = 2 * (c + s * a * D2R * th) * R2D * R2D - g * Math.sin(th) ** 2 * R2D * R2D;
         if (rhs < 0) { on = false; continue; }
         const wv = sg * Math.sqrt(rhs);
         if (on) ctx.lineTo(X(thd), Yp(wv)); else ctx.moveTo(X(thd), Yp(wv)); on = true;
@@ -1047,13 +1068,15 @@ function drawPhase() {
   // energy scale in rad^2/s^2: c = 1/2 (w/R2D)^2 at th = 0 for the thruster-off curves
   ctx.globalAlpha = 0.42;
   if (S.show.off) {
-    for (let k = 1; k <= 6; k++) { const w0 = yr * k / 6.2 * D2R; curve(0, 0.5 * w0 * w0, COL.muted, 1); }
+    // levels spread over the rates in view, each named by its rate at the centre of the view
+    const lo = y0 <= 0 && y1 >= 0 ? 0 : Math.min(Math.abs(y0), Math.abs(y1)), hi = Math.max(Math.abs(y0), Math.abs(y1)), sc = 0.5 * g * Math.sin(cx * D2R) ** 2;
+    for (let k = 1; k <= 6; k++) { const w0 = (lo + (hi - lo) * k / 6.2) * D2R; curve(0, 0.5 * w0 * w0 + sc, COL.muted, 1); }
     if (g > 0) { ctx.globalAlpha = 0.9; curve(0, 0.5 * g, COL.accent, 1.6, [6, 4]); ctx.globalAlpha = 0.5; }
   }
   // thruster-on parabolas: vertex th_v at w = 0, c = -s a th_v
   for (const [s, on, col] of [[1, S.show.pos, COL.pos], [-1, S.show.neg, COL.neg]]) {
     if (!on) continue;
-    for (let k = -3; k <= 3; k++) { const thv = xr * k / 3.4 * D2R; curve(s, -s * alpha() * thv, col, 1); }
+    for (let k = -3; k <= 3; k++) { const thv = (cx + xr * k / 3.4) * D2R; curve(s, -s * alpha() * thv, col, 1); }
   }
   ctx.globalAlpha = 1;
   // switching lines and sliding segments
@@ -1062,11 +1085,11 @@ function drawPhase() {
     ctx.strokeStyle = COL['run' + r]; ctx.setLineDash([7, 5]); ctx.lineWidth = 1.4; ctx.beginPath();
     if (D.law === 'para') {   // the braking curve theta = -w|w|/2 alpha-hat
       const ah = paraEst(D);
-      for (let i = 0; i <= 200; i++) { const wd = -yr + 2 * yr * i / 200, wr = wd * D2R, thd = -wr * Math.abs(wr) / (2 * ah) * R2D; if (i) ctx.lineTo(X(thd), Yp(wd)); else ctx.moveTo(X(thd), Yp(wd)); }
+      for (let i = 0; i <= 200; i++) { const wd = y0 + 2 * yr * i / 200, wr = wd * D2R, thd = -wr * Math.abs(wr) / (2 * ah) * R2D; if (i) ctx.lineTo(X(thd), Yp(wd)); else ctx.moveTo(X(thd), Yp(wd)); }
       ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1; return;
     }
     if (D.law === 'p' || D.kd === 0) { ctx.moveTo(X(0), m.t); ctx.lineTo(X(0), m.t + ph); ctx.stroke(); ctx.setLineDash([]); return; }
-    const lam = D.kp / D.kd; ctx.moveTo(X(-xr), Yp(lam * xr)); ctx.lineTo(X(xr), Yp(-lam * xr)); ctx.stroke(); ctx.setLineDash([]);
+    const lam = D.kp / D.kd; ctx.moveTo(X(x0), Yp(-lam * x0)); ctx.lineTo(X(x1), Yp(-lam * x1)); ctx.stroke(); ctx.setLineDash([]);
     const ts = alpha() / (lam * lam) * R2D;
     ctx.lineWidth = 5; ctx.globalAlpha = 0.35; ctx.beginPath(); ctx.moveTo(X(-ts), Yp(lam * ts)); ctx.lineTo(X(ts), Yp(-lam * ts)); ctx.stroke(); ctx.globalAlpha = 1; ctx.lineWidth = 1;
   });
@@ -1421,12 +1444,12 @@ function syncInputs() {
   $$('#runChips [data-run]').forEach((b) => { const r = +b.dataset.run; b.setAttribute('aria-pressed', String(S.shown[r])); b.querySelector('.nm').innerHTML = runName(r); });
   $$('#paneSeg [data-pane]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pane === S.pane)));
   $$('#zoomSeg [data-zoom]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.zoom === S.zoom)));
-  el('zoomSeg').hidden = S.pane !== 'phase';
+  el('zoomSeg').hidden = S.pane !== 'phase'; ppCv.classList.toggle('grab', S.pane === 'phase');
   $$('#histTabs [data-q]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.q === PL.q)));
   el('paneTitle').textContent = S.pane === 'phase' ? 'Phase plane' : 'Slope trade';
   el('ppLegend').innerHTML = S.pane === 'phase' ? [S.show.off ? `<span style="--c:var(--muted)">thruster off</span>` : '', S.show.off && S.gg ? `<span style="--c:var(--accent)">separatrix</span>` : '', S.show.pos ? `<span style="--c:var(--pos)">+T</span>` : '', S.show.neg ? `<span style="--c:var(--neg)">−T</span>` : '', S.show.fire ? `<span style="--c:var(--accent)">path: chattering</span>` : ''].join('') : '';
   el('paneCap').innerHTML = S.pane === 'phase'
-    ? 'Pitch rate against pitch. Dashed: each run\'s switching line, with PD\'s sliding segment shaded, or the parabola\'s braking curve; a cross marks where a PD run was captured or a parabola met its curve. Faint: the curves the satellite follows with the thruster off, at +T and at −T.'
+    ? 'Pitch rate against pitch. Dashed: each run\'s switching line, with PD\'s sliding segment shaded, or the parabola\'s braking curve; a cross marks where a PD run was captured or a parabola met its curve. Faint: the curves the satellite follows with the thruster off, at +T and at −T. Scroll to zoom (over an axis, or with Shift, one axis), drag to pan, double-click to fit.'
     : 'For the edited run\'s start, the time to stay within 0.1° for every slope λ of a PD switching line. Too gentle a line slides slowly; too steep a one misses its small sliding region and overshoots first.';
   syncSpeed();
 }
@@ -1457,6 +1480,34 @@ function setPane(p) { S.pane = p; syncInputs(); drawPane(); }
 $$('#paneSeg [data-pane]').forEach((b) => b.addEventListener('click', () => setPane(b.dataset.pane)));
 const ZOOMS = ['fit', 'origin', 'wide'];
 function setZoom(z) { S.zoom = z; syncInputs(); drawPane(); }
+/* the wheel zooms about the pointer: over an axis, or with Shift for the rate axis, that axis only. A drag pans */
+function setView(v) {
+  S.view = { cx: v.cx, cy: v.cy, xr: clamp(v.xr, 1e-6, 180), yr: clamp(v.yr, 1e-7, 50) };
+  S.zoom = 'custom'; $$('#zoomSeg [data-zoom]').forEach((b) => b.setAttribute('aria-pressed', 'false')); drawPane();
+}
+ppCv.addEventListener('wheel', (e) => {
+  if (S.pane !== 'phase' || !PV) return;
+  const d = e.deltaY || e.deltaX; if (!d) return;
+  e.preventDefault();
+  const { m, pw, ph } = PV, rc = ppCv.getBoundingClientRect(), px = e.clientX - rc.left, py = e.clientY - rc.top;
+  const f = Math.exp(clamp(d * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1), -250, 250) * 0.0015);
+  const onY = px < m.l, onX = py > m.t + ph, kx = e.shiftKey || onY ? 1 : f, ky = onX && !onY ? 1 : f;
+  const vx = PV.cx - PV.xr + 2 * PV.xr * (clamp(px, m.l, m.l + pw) - m.l) / pw, vy = PV.cy + PV.yr - 2 * PV.yr * (clamp(py, m.t, m.t + ph) - m.t) / ph;
+  const xr = clamp(PV.xr * kx, 1e-6, 180), yr = clamp(PV.yr * ky, 1e-7, 50);
+  setView({ cx: vx - (vx - PV.cx) * xr / PV.xr, cy: vy - (vy - PV.cy) * yr / PV.yr, xr, yr });
+}, { passive: false });
+let pan = null;
+ppCv.addEventListener('pointerdown', (e) => { if (S.pane !== 'phase' || !PV || e.button !== 0) return; pan = { x: e.clientX, y: e.clientY, v: { cx: PV.cx, cy: PV.cy, xr: PV.xr, yr: PV.yr }, pw: PV.pw, ph: PV.ph, moved: false }; ppCv.setPointerCapture(e.pointerId); });
+ppCv.addEventListener('pointermove', (e) => {
+  if (!pan) return;
+  const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+  if (!pan.moved && Math.hypot(dx, dy) < 4) return;
+  pan.moved = true; ppCv.classList.add('panning');
+  setView({ cx: pan.v.cx - 2 * pan.v.xr * dx / pan.pw, cy: pan.v.cy + 2 * pan.v.yr * dy / pan.ph, xr: pan.v.xr, yr: pan.v.yr });
+});
+const endPan = () => { pan = null; ppCv.classList.remove('panning'); };
+ppCv.addEventListener('pointerup', endPan); ppCv.addEventListener('pointercancel', endPan);
+ppCv.addEventListener('dblclick', () => { if (S.pane === 'phase') setZoom('fit'); });
 $$('#zoomSeg [data-zoom]').forEach((b) => b.addEventListener('click', () => setZoom(b.dataset.zoom)));
 function setTab(q) { PL.q = q; syncInputs(); drawPlot(); }
 $$('#histTabs [data-q]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.q)));
