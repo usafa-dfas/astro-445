@@ -1271,7 +1271,7 @@ function card() {
       const s = lastS[r], w = Y[r].w;
       if (inBox(wrap(Y[r].th), w)) return 'stopped at the origin, thruster off.';
       if (s === 0 && R.box !== null && Math.abs(w) <= a * DT) return `stopped at the origin after ${fx(R.box, 1)} s, thruster off since; it drifts at the ${sci(Math.abs(w) * R2D, 1)}°/s that a 10 ms pulse cannot trim.`;
-      if (s === 0 && D.wc === 0 && Math.abs(w) <= a * DT) return `stopped ${fs(wrap(Y[r].th) * R2D, 3)}° from the origin: with a coast rate of 0 the law never speeds up again, so it cannot come back.`;
+      if (s === 0 && D.wc === 0 && Math.abs(w) <= a * DT) return `nearly at rest ${fs(wrap(Y[r].th) * R2D, 3)}° from the origin. With a coast rate of 0 the law never speeds it up again; only gravity gradient swings it back, over a quarter of a ${fx(TAU / (sepRate() || 1) / 60, 0)}-minute libration${S.gg ? '' : ', and gravity gradient is off'}.`;
       if (s === 0) return 'coasting with the thruster off.';
       if (s === -Math.sign(w)) return wrap(Y[r].th) * w < 0 ? 'braking along its curve.' : 'braking: heading away from zero.';
       return 'speeding up toward zero.';
@@ -1306,7 +1306,7 @@ function card() {
     watch = 'The "Slope trade" pane: the minimum has moved left from about 0.03 for the Appendix A start to about 0.015.';
   } else if (sc === 'coast') {
     t = 'Coast, then brake on the curve through the origin';
-    s = `A cadet's idea: from θ = −1° and 0.085°/s (just above the separatrix, so tumbling), let the satellite coast with the thruster off until it reaches the −T curve through the origin, θ = −θ̇|θ̇|/2α, then brake along it and shut off at the origin. Run 2 does just that: it meets the curve at −0.63° after 4.3 s and fires once, for |θ̇₀|/α = ${fx(0.085 * D2R / a, 1)} s, the least firing any law can use to remove that rate, and is stopped about 19 s after the start. PD with λ = 0.1 (run 1) takes about 21 s to stay within 0.1°, firing the whole way, and then chatters on. Run 3 is run 2's plan with the law's thrust estimate α̂ 10% too high: it brakes too late, overshoots, and, never allowed to speed up again, stops about 0.06° past the origin. The curve is only as good as the model of T/I<sub>p</sub>.`;
+    s = `A cadet's idea: from θ = −1° and 0.085°/s (just above the separatrix, so tumbling), let the satellite coast with the thruster off until it reaches the −T curve through the origin, θ = −θ̇|θ̇|/2α, then brake along it and shut off at the origin. Run 2 does just that: it meets the curve at −0.63° after 4.3 s and fires once, for |θ̇₀|/α = ${fx(0.085 * D2R / a, 1)} s, the least firing any law can use to remove that rate, and is stopped about 19 s after the start. PD with λ = 0.1 (run 1) takes about 21 s to stay within 0.1°, firing the whole way, and then chatters on. Run 3 is run 2's plan with the law's thrust estimate α̂ 10% too high: it brakes too late, overshoots, and, never allowed to speed up again, comes to rest about 0.06° past the origin. Only gravity gradient brings it back, swinging it about the origin once every 79 minutes at a few 10⁻⁵ °/s, far too slowly to see in this minute: run the preset for 6000 s to watch it. The curve is only as good as the model of T/I<sub>p</sub>.`;
     watch = 'Tick "Colour each run\'s path by what its thruster does": run 2 is grey, then one −T arc. Then give run 3 a coast rate of 0.05°/s: it comes back and corrects itself. Or set its α̂ error to −10%: braking early, it rides the curve in by braking and coasting in turn.';
   } else if (sc === 'optimal') {
     t = 'The parabola against the best PD line';
@@ -1360,7 +1360,7 @@ function checks() {
   if (sc === 'coast' && done) {
     const R2 = REC[1], R3 = REC[2], th3 = Math.abs(wrap(Y[2].th)) * R2D;
     if (S.shown[0] && S.shown[1]) items.push({ s: R2.box !== null && REC[0].t01 !== null && R2.box < REC[0].out01 && R2.onBox < REC[0].out01 ? 'ok' : 'bad', t: 'Coast, then brake beats PD on time and on firing', sub: `parabola stopped after ${R2.box !== null ? fx(R2.box, 1) : '—'} s, firing ${fx(R2.onBox, 1)} s; PD within 0.1° after ${REC[0].t01 !== null ? fx(REC[0].out01, 1) : '—'} s, firing all the way` });
-    if (S.shown[2] && S.runs[2].wc === 0 && S.runs[2].aerr > 0) items.push({ s: th3 > 0.01 && R3.box === null ? 'ok' : 'bad', t: 'With α̂ too high and no way back, it stops past the origin', sub: `${fx(th3, 3)}° off at the end` });
+    if (S.shown[2] && S.runs[2].wc === 0 && S.runs[2].aerr > 0) items.push({ s: th3 > 0.01 && R3.box === null ? 'ok' : 'bad', t: 'With α̂ too high and no speeding up allowed, it comes to rest past the origin', sub: `${fx(th3, 3)}° off at the end` });
   }
   if (sc === 'optimal' && done && vis.length === 3) {
     const [P, Q, C] = REC;
