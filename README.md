@@ -24,7 +24,7 @@ This repo is the private working copy. On every push to `main`, the workflow in 
 | `linearization-explorer/` | Lesson 34 linearization: the nonlinear satellite beside its linear model, the 9×9 A and B as a heatmap with the pitch / roll–yaw split, the eigenvalues named by mode, a numerical-Jacobian check, and an operating point that is not an equilibrium |
 | `lqr-design-explorer/` | Lesson 35 LQR: three one-axis designs by Bryson's rule or by hand, poles and root locus as Q/R sweeps, the Riccati solution beside the Appendix A closed forms, where the cost goes, units, ratio and robustness |
 | `lqr-tuning-lab/` | Lesson 36 LQR tuning lab: the MATLAB script's 30° slew and disturbance on the nonlinear, torque-limited pitch axis, three designs scored against R1–R4, integral action and windup fixes, wheel-momentum weighting, the 3 × 9 gain and an error-quaternion calculator |
-| `thruster-phase-plane/` | Lesson 38 on-off control: three satellites detumbled by a pitch thruster on the phase plane, P against PD switching laws, the sliding segment and capture, the slope trade of the switching line, and the separatrix |
+| `thruster-phase-plane/` | Lesson 38 on-off control: three satellites detumbled by a pitch thruster on the phase plane, P against PD switching laws, the sliding segment and capture, the slope trade of the switching line, the separatrix, and a parabolic coast-then-brake law (time-optimal and minimum-firing) |
 | `limit-cycle-explorer/` | Lessons 39–40 limit cycles and deadbands: a thruster delay turns chattering into a limit cycle, predicted from the describing function and the gain margin and compared with the simulation, then removed by a deadband sized from d_min |
 
 ## Adding a lesson
