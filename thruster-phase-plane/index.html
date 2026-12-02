@@ -142,6 +142,7 @@ input[type=number] {
 .trio label.idle { opacity: 0.55; }
 .trio label .nu { display: none; font-size: 10.5px; font-style: italic; }
 .trio label.idle .nu { display: block; }
+.trio[hidden] { display: none; }
 
 /* buttons */
 .btn {
@@ -389,6 +390,8 @@ table.modes td { white-space: normal; }
         <button class="btn" type="button" data-preset="tumble">Tumble or librate<small>thrusters off</small></button>
         <button class="btn" type="button" data-preset="ratio">Only kp/kd<small>same λ, ×10 gains</small></button>
         <button class="btn" type="button" data-preset="fast">Faster tumble<small>1°/s, three slopes</small></button>
+        <button class="btn" type="button" data-preset="coast">Coast, then brake<small>parabolic curve vs PD</small></button>
+        <button class="btn" type="button" data-preset="optimal">Parabola vs PD<small>time against firing</small></button>
       </div>
     </section>
 
@@ -426,6 +429,7 @@ table.modes td { white-space: normal; }
             <button class="btn" type="button" data-law="off">Thrusters off</button>
             <button class="btn" type="button" data-law="p">P</button>
             <button class="btn" type="button" data-law="pd">PD</button>
+            <button class="btn" type="button" data-law="para">Parabola</button>
           </div>
         </div>
         <div class="trio" id="gainBox">
@@ -433,6 +437,12 @@ table.modes td { white-space: normal; }
           <label><span><span class="sym">k</span><sub>p</sub></span><input type="number" id="kp" min="0" step="any" aria-label="kp, proportional gain"></label>
           <label><span><span class="sym">k</span><sub>d</sub></span><input type="number" id="kd" min="0" step="any" aria-label="kd, derivative gain"></label>
           <label title="Slope of the switching line, kp/kd; typing it changes kp"><span><span class="sym">λ</span>, 1/s</span><input type="number" id="lam" min="0" step="any" aria-label="lambda = kp/kd, the slope of the switching line, 1/s"></label>
+        </div>
+        <div class="trio" id="paraBox" hidden>
+          <div class="lab">Curve<span class="u">coast, brake</span></div>
+          <label title="The fastest the law speeds the satellite toward zero before it coasts. 0: never speed up, only coast and brake. Empty: no limit, the time-optimal law"><span><span class="sym">θ̇</span><sub>coast</sub>, °/s</span><input type="number" id="wc" min="0" step="any" placeholder="∞" aria-label="Coast rate, deg/s; empty for no limit"></label>
+          <label title="How far the law's thrust estimate is off: +10 means the law thinks the thruster is 10% stronger than it is"><span><span class="sym">α̂</span> error, %</span><input type="number" id="aerr" min="-90" step="any" aria-label="Error in the law's estimate of alpha, percent"></label>
+          <span></span>
         </div>
         <div class="trio">
           <div class="lab">Start<span class="u">pitch, rate</span></div>
@@ -591,6 +601,7 @@ table.modes td { white-space: normal; }
           <div class="lab">Switching laws</div>
           <div>P: <i>u</i>* = −<i>k</i><sub>p</sub><i>θ</i>, switching line <i>θ</i> = 0</div>
           <div>PD: <i>u</i>* = −<i>k</i><sub>p</sub><i>θ</i> − <i>k</i><sub>d</sub><i>θ̇</i>, switching line <i>θ̇</i> = −<i>λθ</i>, &nbsp;<i>λ</i> = <i>k</i><sub>p</sub>/<i>k</i><sub>d</sub></div>
+          <div>Parabola: brake once past the curve <i>θ</i> = −<i>θ̇</i>|<i>θ̇</i>|/2<i>α̂</i> through the origin; otherwise speed toward zero up to <i>θ̇</i><sub>coast</sub>, then coast; off within 0.001° and <i>α</i>Δ<i>t</i> of rest</div>
         </div>
         <div>
           <div class="lab">Phase-plane curves</div>
@@ -599,7 +610,7 @@ table.modes td { white-space: normal; }
         </div>
         <div>
           <div class="lab">Results to check</div>
-          <div>P: <i>E</i> = ½<i>θ̇</i>² + <i>α</i>|<i>θ</i>| constant; PD sliding region |<i>θ</i>| &lt; <i>α</i>/<i>λ</i>², |<i>θ̇</i>| &lt; <i>α</i>/<i>λ</i>; on the line <i>θ</i> = <i>θ</i><sub>c</sub>e<sup>−<i>λt</i></sup></div>
+          <div>P: <i>E</i> = ½<i>θ̇</i>² + <i>α</i>|<i>θ</i>| constant; PD sliding region |<i>θ</i>| &lt; <i>α</i>/<i>λ</i>², |<i>θ̇</i>| &lt; <i>α</i>/<i>λ</i>; on the line <i>θ</i> = <i>θ</i><sub>c</sub>e<sup>−<i>λt</i></sup>; parabola with <i>α̂</i> = <i>α</i>: one braking burn of |<i>θ̇</i><sub>0</sub>|/<i>α</i>, the least any law can fire</div>
         </div>
         <p class="note">The controller samples every 10 ms and holds the thruster command between samples, so a sliding thruster chatters at 50 to 100 Hz: as fast as the simulation allows, as in the notes. Each step is exact for the constant thruster torque, with the gravity-gradient term added. The satellite is the Lesson 28–30 one, I<sub>r</sub> − I<sub>y</sub> = 10 kg·m², in a 600 km orbit.</p>
       </div>
@@ -705,7 +716,20 @@ function ustar(D, th, w) {
   if (D.law === 'pd') return -D.kp * th - D.kd * w;
   return 0;
 }
-const relay = (D, th, w) => { if (D.law === 'off') return 0; const u = ustar(D, th, w); return u > 0 ? 1 : u < 0 ? -1 : 0; };
+const relay = (D, th, w) => { if (D.law === 'off') return 0; if (D.law === 'para') return paraSign(D, th, w); const u = ustar(D, th, w); return u > 0 ? 1 : u < 0 ? -1 : 0; };
+/* the parabolic law: brake on the -T or +T curve through the origin, theta = -w|w|/2 alpha-hat, coasting before it.
+   Its estimate alpha-hat = alpha (1 + aerr/100); it speeds toward zero only up to the coast rate; and it is off once
+   stopped at the origin, as finely as one 10 ms pulse can resolve the rate */
+const PBOX = 1e-3 * D2R;
+const paraEst = (D) => alpha() * (1 + D.aerr / 100);
+const inBox = (th, w) => Math.abs(th) <= PBOX && Math.abs(w) <= alpha() * DT;
+function paraSign(D, th, w) {
+  if (inBox(th, w)) return 0;
+  const sig = th + w * Math.abs(w) / (2 * paraEst(D)), s = sig > 0 ? -1 : sig < 0 ? 1 : 0;
+  if (s === 0) return 0;
+  if (s === -Math.sign(w) && Math.abs(w) > alpha() * DT) return s;   // past the curve: brake
+  return Math.abs(w) < D.wc * D2R ? s : 0;                            // speed toward zero up to the coast rate, then coast
+}
 /* one controller sample: hold the thruster, integrate exactly for its torque, add gravity gradient */
 function step(y, D, a, g, h) {
   const s = relay(D, wrap(y.th), y.w), acc = s * a - g * Math.sin(y.th) * Math.cos(y.th);
@@ -725,7 +749,7 @@ function settleTime(lam, th0, w0, cap) {
 /* =========================================================
    State
    ========================================================= */
-const mkRun = (o) => Object.assign({ law: 'pd', kp: 1, kd: 50, th0: 0, w0: 0.5, name: '' }, o);
+const mkRun = (o) => Object.assign({ law: 'pd', kp: 1, kd: 50, wc: 0.1, aerr: 0, th0: 0, w0: 0.5, name: '' }, o);
 const S = {
   T: 2e-3, Ip: 20, gg: true, dur: 600,
   runs: [mkRun({}), mkRun({}), mkRun({})],
@@ -740,7 +764,7 @@ let simT = 0;
 /* what each run did, kept as it goes */
 const REC = [0, 1, 2].map(() => ({}));
 function resetRecords() {
-  for (let r = 0; r < 3; r++) REC[r] = { on: 0, sw: 0, last: 0, stop: null, cap: null, swT: [], out1: 0, out01: 0, t1: null, t01: null, E0: energyP(Y[r].th, Y[r].w), Edev: 0, maxTh: 0, overshoot: 0, w0sign: Math.sign(Y[r].w), duty: [0, 0, 0] };
+  for (let r = 0; r < 3; r++) REC[r] = { on: 0, sw: 0, last: 0, stop: null, cap: null, swT: [], out1: 0, out01: 0, t1: null, t01: null, box: null, onBox: 0, E0: energyP(Y[r].th, Y[r].w), Edev: 0, maxTh: 0, overshoot: 0, w0sign: Math.sign(Y[r].w), duty: [0, 0, 0] };
 }
 function track(r, s, h) {
   const R = REC[r], y = Y[r], th = wrap(y.th), D = S.runs[r];
@@ -749,7 +773,10 @@ function track(r, s, h) {
   R.duty[s + 1] += h;
   if (R.stop === null && R.w0sign !== 0 && Math.sign(y.w) === -R.w0sign) R.stop = { t: simT, th };
   // captured: the thruster has reversed six times within half a second, so it is chattering on the line
-  if (R.cap === null && D.law === 'pd' && R.swT.length >= 6 && R.swT[5] - R.swT[0] < 0.5) R.cap = { t: simT, th };
+  if (R.cap === null && D.law === 'pd' && R.swT.length >= 6 && R.swT[5] - R.swT[0] < 0.5) R.cap = { t: simT, th, w: y.w };
+  // the parabola meets its curve: the first time it brakes while heading toward zero
+  if (R.cap === null && D.law === 'para' && s !== 0 && s === -Math.sign(y.w) && th * y.w < 0) R.cap = { t: simT, th, w: y.w };
+  if (D.law === 'para' && R.box === null && inBox(th, y.w)) { R.box = simT; R.onBox = R.on; }
   if (R.cap) R.overshoot = Math.max(R.overshoot, Math.abs(th));
   if (Math.abs(th) > D2R) R.out1 = simT; else if (R.t1 === null && R.cap) R.t1 = simT;
   if (Math.abs(th) > 0.1 * D2R) R.out01 = simT; else if (R.t01 === null && R.cap) R.t01 = simT;
@@ -1033,6 +1060,11 @@ function drawPhase() {
   if (S.show.line) [0, 1, 2].forEach((r) => {
     const D = S.runs[r]; if (!S.shown[r] || D.law === 'off') return;
     ctx.strokeStyle = COL['run' + r]; ctx.setLineDash([7, 5]); ctx.lineWidth = 1.4; ctx.beginPath();
+    if (D.law === 'para') {   // the braking curve theta = -w|w|/2 alpha-hat
+      const ah = paraEst(D);
+      for (let i = 0; i <= 200; i++) { const wd = -yr + 2 * yr * i / 200, wr = wd * D2R, thd = -wr * Math.abs(wr) / (2 * ah) * R2D; if (i) ctx.lineTo(X(thd), Yp(wd)); else ctx.moveTo(X(thd), Yp(wd)); }
+      ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1; return;
+    }
     if (D.law === 'p' || D.kd === 0) { ctx.moveTo(X(0), m.t); ctx.lineTo(X(0), m.t + ph); ctx.stroke(); ctx.setLineDash([]); return; }
     const lam = D.kp / D.kd; ctx.moveTo(X(-xr), Yp(lam * xr)); ctx.lineTo(X(xr), Yp(-lam * xr)); ctx.stroke(); ctx.setLineDash([]);
     const ts = alpha() / (lam * lam) * R2D;
@@ -1054,7 +1086,7 @@ function drawPhase() {
     const cx = X(wrap(Y[r].th) * R2D), cy = Yp(Y[r].w * R2D);
     ctx.fillStyle = COL['run' + r]; ctx.strokeStyle = COL.view; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, 5, 0, TAU); ctx.fill(); ctx.stroke();
     const R = REC[r];
-    if (R.cap) { ctx.strokeStyle = COL['run' + r]; ctx.lineWidth = 1.6; const x = X(R.cap.th * R2D), y = Yp(-S.runs[r].kp / S.runs[r].kd * R.cap.th * R2D); ctx.beginPath(); ctx.moveTo(x - 6, y - 6); ctx.lineTo(x + 6, y + 6); ctx.moveTo(x - 6, y + 6); ctx.lineTo(x + 6, y - 6); ctx.stroke(); }
+    if (R.cap) { ctx.strokeStyle = COL['run' + r]; ctx.lineWidth = 1.6; const x = X(R.cap.th * R2D), y = Yp(R.cap.w * R2D); ctx.beginPath(); ctx.moveTo(x - 6, y - 6); ctx.lineTo(x + 6, y + 6); ctx.moveTo(x - 6, y + 6); ctx.lineTo(x + 6, y - 6); ctx.stroke(); }
     ctx.lineWidth = 1;
   });
   ctx.restore();
@@ -1186,6 +1218,7 @@ function autoName(r) {
   const D = S.runs[r];
   if (D.law === 'off') return 'thrusters off';
   if (D.law === 'p') return 'P';
+  if (D.law === 'para') return (D.wc === 0 ? 'coast, brake' : Number.isFinite(D.wc) ? `parabola, ${fn(D.wc)}°/s` : 'time-optimal') + (D.aerr ? `, α̂ ${D.aerr > 0 ? '+' : '−'}${fn(Math.abs(D.aerr))}%` : '');
   return `PD, λ ${fn(D.kd > 0 ? D.kp / D.kd : Infinity)}`;
 }
 const runName = (r) => S.runs[r].name || autoName(r);
@@ -1197,22 +1230,24 @@ function runTable() {
   const row = (lab, f, sep) => `<tr${sep ? ' class="sep"' : ''}><td>${lab}</td>${[0, 1, 2].map((r) => f(r)).join('')}</tr>`;
   const a = alpha(), done = simT >= S.dur - 1e-6;
   let h = '';
-  h += row('Law', (r) => cell(r, S.runs[r].law === 'off' ? 'off' : S.runs[r].law.toUpperCase()));
+  h += row('Law', (r) => cell(r, { off: 'off', p: 'P', pd: 'PD', para: 'parabola' }[S.runs[r].law]));
   h += row('Start <span class="u">°, °/s</span>', (r) => cell(r, `${fn(S.runs[r].th0)}, ${fn(S.runs[r].w0)}`));
   h += row('Tumbling at the start?', (r) => { const D = S.runs[r], th = D.th0 * D2R, w = D.w0 * D2R, c = 0.5 * w * w + 1.5 * WC * WC * k2() * Math.sin(th) ** 2; return cell(r, c > 1.5 * WC * WC * k2() ? 'yes' : 'no'); });
   h += row(`Stopping distance ${SYM('θ̇')}₀²/2${SYM('α')} <span class="u">°</span>`, (r) => cell(r, S.runs[r].law === 'off' ? '—' : fg((S.runs[r].w0 * D2R) ** 2 / (2 * a) * R2D, 3)));
+  h += row(`Least firing to stop, |${SYM('θ̇')}₀|/${SYM('α')} <span class="u">s</span>`, (r) => cell(r, S.runs[r].law === 'off' ? '—' : fg(Math.abs(S.runs[r].w0 * D2R) / a, 3)));
   h += row(`Slope ${SYM('λ')} = k<sub>p</sub>/k<sub>d</sub> <span class="u">1/s</span>`, (r) => cell(r, Number.isFinite(lamOf(S.runs[r])) ? fg(lamOf(S.runs[r]), 3) : '—'), true);
   h += row(`Sliding region, |${SYM('θ')}| &lt; ${SYM('α')}/${SYM('λ')}² <span class="u">°</span>`, (r) => { const l = lamOf(S.runs[r]); return cell(r, Number.isFinite(l) ? fg(a / (l * l) * R2D, 3) : '—'); });
   h += row(`… and |${SYM('θ̇')}| &lt; ${SYM('α')}/${SYM('λ')} <span class="u">°/s</span>`, (r) => { const l = lamOf(S.runs[r]); return cell(r, Number.isFinite(l) ? fg(a / l * R2D, 3) : '—'); });
   h += row('Time constant 1/λ <span class="u">s</span>', (r) => { const l = lamOf(S.runs[r]); return cell(r, Number.isFinite(l) ? fg(1 / l, 3) : '—'); });
   h += row('First stop <span class="u">°, s</span>', (r) => cell(r, REC[r].stop ? `${fs(REC[r].stop.th * R2D, 3)}<br>${fx(REC[r].stop.t, 0)} s` : '—', 'wrap'), true);
-  h += row('Captured on the line <span class="u">°, s</span>', (r) => cell(r, REC[r].cap ? `${fs(REC[r].cap.th * R2D, 3)}<br>${fx(REC[r].cap.t, 0)} s` : '—', 'wrap'));
+  h += row('Captured on the line, or met the curve <span class="u">°, s</span>', (r) => cell(r, REC[r].cap ? `${fs(REC[r].cap.th * R2D, 3)}<br>${fx(REC[r].cap.t, 0)} s` : '—', 'wrap'));
   h += row('Within 1° after <span class="u">s</span>', (r) => cell(r, REC[r].t1 !== null && simT - REC[r].out1 > 1 ? fx(REC[r].out1, 0) : '—'));
   h += row('Within 0.1° after <span class="u">s</span>', (r) => cell(r, REC[r].t01 !== null && simT - REC[r].out01 > 1 ? fx(REC[r].out01, 0) : '—'));
   h += row('Thruster firing <span class="u">s</span>', (r) => cell(r, fx(REC[r].on, 0)), true);
   h += row('Thruster reversals', (r) => cell(r, String(REC[r].sw)));
+  h += row('Parabola: off at the origin after <span class="u">s</span>', (r) => cell(r, S.runs[r].law === 'para' && REC[r].box !== null ? `${fx(REC[r].box, 1)}<br>firing ${fx(REC[r].onBox, 1)} s` : '—', 'wrap'));
   el('runBody').innerHTML = h;
-  el('runTabNote').innerHTML = `The sliding region assumes gravity gradient is negligible. "Captured" is the first time the thruster reverses six times within half a second: it is chattering on the line. ${done ? '' : 'Times fill in as the run goes.'}`;
+  el('runTabNote').innerHTML = `The sliding region assumes gravity gradient is negligible. "Captured" is the first time the thruster reverses six times within half a second: it is chattering on the line. For the parabola it is where the run first brakes on its curve, heading toward zero. ${done ? '' : 'Times fill in as the run goes.'}`;
 }
 function plantKv() {
   const a = alpha(), gmax = 1.5 * WC * WC * k2();
@@ -1232,6 +1267,15 @@ function card() {
   const state = (r) => {
     const D = S.runs[r], R = REC[r], th = Math.abs(wrap(Y[r].th)) * R2D;
     if (D.law === 'off') { const c = 0.5 * Y[r].w ** 2 + 1.5 * WC * WC * k2() * Math.sin(Y[r].th) ** 2; return c > 1.5 * WC * WC * k2() ? 'tumbling: gravity gradient only slows it and speeds it up again.' : 'librating: gravity gradient rocks it back and forth about the orbit frame.'; }
+    if (D.law === 'para') {
+      const s = lastS[r], w = Y[r].w;
+      if (inBox(wrap(Y[r].th), w)) return 'stopped at the origin, thruster off.';
+      if (s === 0 && R.box !== null && Math.abs(w) <= a * DT) return `stopped at the origin after ${fx(R.box, 1)} s, thruster off since; it drifts at the ${sci(Math.abs(w) * R2D, 1)}°/s that a 10 ms pulse cannot trim.`;
+      if (s === 0 && D.wc === 0 && Math.abs(w) <= a * DT) return `stopped ${fs(wrap(Y[r].th) * R2D, 3)}° from the origin: with a coast rate of 0 the law never speeds up again, so it cannot come back.`;
+      if (s === 0) return 'coasting with the thruster off.';
+      if (s === -Math.sign(w)) return wrap(Y[r].th) * w < 0 ? 'braking along its curve.' : 'braking: heading away from zero.';
+      return 'speeding up toward zero.';
+    }
     if (D.law === 'p') return R.stop ? `swinging between about ±${fx(R.maxTh * R2D, 1)}° for ever: the thruster stops it, then drives it straight back through zero.` : 'the thruster is braking the rate.';
     if (R.t01 !== null && th < 0.1) return `on the origin after ${fx(R.out01, 0)} s, the thruster chattering to stay there.`;
     if (R.cap) return `captured at ${fs(R.cap.th * R2D, 2)}° after ${fx(R.cap.t, 0)} s, sliding in along the line.`;
@@ -1260,17 +1304,25 @@ function card() {
     t = 'A faster tumble needs a gentler line';
     s = `Starting at 1°/s, twice Appendix A's rate, the thruster needs θ̇₀²/2α = ${fx((1 * D2R) ** 2 / (2 * a) * R2D, 0)}° to stop the satellite, four times as far. The best slope halves: λ = 0.015 s⁻¹ stays within 0.1° after about 660 s, against about 960 s for 0.05 (sliding region 2.3°, so it overshoots before capture) and 1560 s for 0.005 (captured at once, but a 200 s time constant). The sliding region α/λ² has to reach out to where the satellite first meets the line, and that distance grows as θ̇₀², so the best λ falls roughly as 1/θ̇₀.`;
     watch = 'The "Slope trade" pane: the minimum has moved left from about 0.03 for the Appendix A start to about 0.015.';
+  } else if (sc === 'coast') {
+    t = 'Coast, then brake on the curve through the origin';
+    s = `A cadet's idea: from θ = −1° and 0.085°/s (just above the separatrix, so tumbling), let the satellite coast with the thruster off until it reaches the −T curve through the origin, θ = −θ̇|θ̇|/2α, then brake along it and shut off at the origin. Run 2 does just that: it meets the curve at −0.63° after 4.3 s and fires once, for |θ̇₀|/α = ${fx(0.085 * D2R / a, 1)} s, the least firing any law can use to remove that rate, and is stopped about 19 s after the start. PD with λ = 0.1 (run 1) takes about 21 s to stay within 0.1°, firing the whole way, and then chatters on. Run 3 is run 2's plan with the law's thrust estimate α̂ 10% too high: it brakes too late, overshoots, and, never allowed to speed up again, stops about 0.06° past the origin. The curve is only as good as the model of T/I<sub>p</sub>.`;
+    watch = 'Tick "Colour each run\'s path by what its thruster does": run 2 is grey, then one −T arc. Then give run 3 a coast rate of 0.05°/s: it comes back and corrects itself. Or set its α̂ error to −10%: braking early, it rides the curve in by braking and coasting in turn.';
+  } else if (sc === 'optimal') {
+    t = 'The parabola against the best PD line';
+    s = 'From the Appendix A start (θ = 0, 0.5°/s, heading away from zero) the parabola first brakes the satellite to a stop at 21.8°, speeds it back toward zero, then brakes on its curve. With no limit on that speed (run 2, the time-optimal law: full thrust one way, then the other) it stays within 0.1° after about 204 s, against 324 s for the best PD slope, λ = 0.05 (run 1). Capping the return speed at 0.1°/s (run 3) and coasting at it takes about 311 s, about as long as the best PD, but the thruster fires for only about 120 s, against about 215 s for the time-optimal law. PD fires all the time, because its thruster chatters on the line and then at the origin.';
+    watch = 'The "firing" history: the parabolas go flat while they coast and once they stop; PD never does. On the phase plane each parabola ends along its dashed braking curve.';
   } else {
     t = 'Your own runs';
-    s = 'Each run has its own law and start. The phase plane shows its path, its switching line and, for PD, the sliding segment where the thruster can hold it on the line.';
-    watch = 'Try a P law against a PD law from the same start, or move the start outside a run\'s sliding region.';
+    s = 'Each run has its own law and start. The phase plane shows its path and its switching line: for PD with the sliding segment where the thruster can hold it on the line, for the parabola the braking curve through the origin.';
+    watch = 'Try a P law against a PD law from the same start, move the start outside a run\'s sliding region, or race a parabola against PD.';
   }
   return { t, s, runs: vis.map((r) => head(r) + state(r) + now(r)), watch };
 }
 let lastV = '';
 function updateReadouts() {
   el('tOut').textContent = `${fx(simT, 1)} s`;
-  const anyCh = [0, 1, 2].some((r) => S.shown[r] && REC[r].cap);
+  const anyCh = [0, 1, 2].some((r) => S.shown[r] && S.runs[r].law === 'pd' && REC[r].cap);
   el('phaseChip').textContent = anyCh ? 'Sliding: thruster chattering' : [0, 1, 2].some((r) => S.shown[r] && S.runs[r].law !== 'off') ? 'Braking' : 'Thrusters off';
   const v = card(), key = v.t + v.s + v.runs.join('') + v.watch;
   if (key !== lastV) {
@@ -1299,6 +1351,22 @@ function checks() {
       if (R.t1 !== null && R.t01 !== null && R.out01 > R.out1 && R.out1 > R.cap.t) { const tau = (R.out01 - R.out1) / Math.LN10; items.push({ s: near(tau, 1 / l, 0.05) ? 'ok' : 'bad', t: `Run ${r + 1}: it slides in with time constant 1/λ = ${fg(1 / l, 3)} s`, sub: `measured from 1° to 0.1°: ${fg(tau, 3)} s, whatever the thruster torque` }); }
     }
   });
+  vis.forEach((r) => {
+    const D = S.runs[r], R = REC[r]; if (D.law !== 'para') return;
+    if (R.cap) { const ah = paraEst(D), off = Math.abs(R.cap.th + R.cap.w * Math.abs(R.cap.w) / (2 * ah)), tol = Math.abs(R.cap.w) * DT * 1.5 + 1e-9; items.push({ s: off <= tol ? 'ok' : 'bad', t: `Run ${r + 1}: starts braking on its curve θ = −θ̇|θ̇|/2α̂`, sub: `at ${fs(R.cap.th * R2D, 3)}°, ${fs(R.cap.w * R2D, 4)}°/s: ${sci(off * R2D, 1)}° off the curve, one sample is ${sci(tol * R2D, 1)}°` }); }
+    const th0 = D.th0 * D2R, w0 = D.w0 * D2R, plain = D.aerr === 0 && th0 * w0 < 0 && Math.abs(w0) >= D.wc * D2R && Math.abs(th0) >= w0 * w0 / (2 * a);
+    if (plain && R.box !== null) items.push({ s: near(R.onBox, Math.abs(w0) / a, 0.01) ? 'ok' : 'bad', t: `Run ${r + 1}: coasts, then fires once for |θ̇₀|/α = ${fx(Math.abs(w0) / a, 1)} s, the least possible`, sub: `stopped at the origin after ${fx(R.box, 1)} s, having fired for ${fx(R.onBox, 2)} s` });
+  });
+  if (sc === 'coast' && done) {
+    const R2 = REC[1], R3 = REC[2], th3 = Math.abs(wrap(Y[2].th)) * R2D;
+    if (S.shown[0] && S.shown[1]) items.push({ s: R2.box !== null && REC[0].t01 !== null && R2.box < REC[0].out01 && R2.onBox < REC[0].out01 ? 'ok' : 'bad', t: 'Coast, then brake beats PD on time and on firing', sub: `parabola stopped after ${R2.box !== null ? fx(R2.box, 1) : '—'} s, firing ${fx(R2.onBox, 1)} s; PD within 0.1° after ${REC[0].t01 !== null ? fx(REC[0].out01, 1) : '—'} s, firing all the way` });
+    if (S.shown[2] && S.runs[2].wc === 0 && S.runs[2].aerr > 0) items.push({ s: th3 > 0.01 && R3.box === null ? 'ok' : 'bad', t: 'With α̂ too high and no way back, it stops past the origin', sub: `${fx(th3, 3)}° off at the end` });
+  }
+  if (sc === 'optimal' && done && vis.length === 3) {
+    const [P, Q, C] = REC;
+    items.push({ s: Q.t01 !== null && P.t01 !== null && Q.out01 < P.out01 ? 'ok' : 'bad', t: 'The time-optimal parabola beats the best PD line', sub: `within 0.1° after ${Q.t01 !== null ? fx(Q.out01, 0) : '—'} s against ${P.t01 !== null ? fx(P.out01, 0) : '—'} s` });
+    items.push({ s: C.box !== null && Q.box !== null && C.onBox < 0.7 * Q.onBox ? 'ok' : 'bad', t: 'Coasting at 0.1°/s costs time but saves firing', sub: `firing ${fx(C.onBox, 0)} s against ${fx(Q.onBox, 0)} s for the time-optimal law; stopped after ${C.box !== null ? fx(C.box, 0) : '—'} and ${Q.box !== null ? fx(Q.box, 0) : '—'} s` });
+  }
   if (sc === 'appA' && done) {
     const R = REC[1]; if (S.shown[1] && R.stop) items.push({ s: near(R.stop.th * R2D, 21.7, 0.01) && near(R.stop.t, 87, 0.02) ? 'ok' : 'bad', t: 'Appendix A: PD stops at 21.7° after 87 s, within 0.1° after 386 s', sub: `simulated ${fx(R.stop.th * R2D, 2)}° after ${fx(R.stop.t, 1)} s; within 0.1° after ${R.t01 !== null ? fx(R.out01, 0) : '—'} s` });
     if (S.shown[2]) items.push({ s: S.runs[2].w0 * D2R > 6 * sepRate() ? 'ok' : 'bad', t: 'The start, 0.5°/s, is more than six times the separatrix rate: a tumble', sub: `separatrix ${fg(sepRate() * R2D, 3)}°/s` });
@@ -1342,9 +1410,11 @@ function syncInputs() {
   setBox('kp', fmt(D.kp)); setBox('kd', fmt(D.kd)); setBox('lam', D.kd > 0 ? fmt(+(D.kp / D.kd).toPrecision(6)) : '');
   setBox('th0', fmt(D.th0)); setBox('w0', fmt(D.w0));
   el('gainBox').querySelectorAll('label').forEach((lb, i) => { lb.classList.toggle('idle', D.law === 'off' || (D.law === 'p' && i > 0)); });
+  el('gainBox').hidden = D.law === 'para'; el('paraBox').hidden = D.law !== 'para';
+  setBox('wc', Number.isFinite(D.wc) ? fmt(D.wc) : ''); setBox('aerr', fmt(D.aerr));
   ['chkOff', 'chkPos', 'chkNeg', 'chkLine', 'chkFire', 'chkLabels'].forEach((id, i) => { el(id).checked = S.show[['off', 'pos', 'neg', 'line', 'fire', 'labels'][i]]; });
   const l = lamOf(D), a = alpha();
-  el('runNote').innerHTML = D.law === 'off' ? 'No control: gravity gradient only.' : D.law === 'p' ? 'Switches on the sign of θ alone; kp only sets which side of zero u* is, so its size does not matter.' : Number.isFinite(l) ? `Switching line θ̇ = −${fg(l, 3)}θ; sliding region |θ| &lt; ${fg(a / (l * l) * R2D, 3)}°, |θ̇| &lt; ${fg(a / l * R2D, 3)}°/s; time constant ${fg(1 / l, 3)} s.` : 'kd = 0 makes this a P law.';
+  el('runNote').innerHTML = D.law === 'para' ? `Brakes on the curve θ = −θ̇|θ̇|/2α̂ through the origin, with α̂ = ${sci(paraEst(D), 2)} rad/s²; ${D.wc === 0 ? 'never speeds up: coast, then brake once' : Number.isFinite(D.wc) ? `speeds toward zero up to ${fn(D.wc)}°/s, then coasts` : 'no coast: full thrust toward zero, then brake (time-optimal)'}. Off once within 0.001° and ${sci(a * DT * R2D, 1)}°/s of rest.` : D.law === 'off' ? 'No control: gravity gradient only.' : D.law === 'p' ? 'Switches on the sign of θ alone; kp only sets which side of zero u* is, so its size does not matter.' : Number.isFinite(l) ? `Switching line θ̇ = −${fg(l, 3)}θ; sliding region |θ| &lt; ${fg(a / (l * l) * R2D, 3)}°, |θ̇| &lt; ${fg(a / l * R2D, 3)}°/s; time constant ${fg(1 / l, 3)} s.` : 'kd = 0 makes this a P law.';
   el('runEdit').style.setProperty('--sw', `var(--run${S.edit})`);
   $$('#runSeg [data-edit]').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.edit === S.edit)));
   $$('#lawSeg [data-law]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.law === D.law)));
@@ -1356,7 +1426,7 @@ function syncInputs() {
   el('paneTitle').textContent = S.pane === 'phase' ? 'Phase plane' : 'Slope trade';
   el('ppLegend').innerHTML = S.pane === 'phase' ? [S.show.off ? `<span style="--c:var(--muted)">thruster off</span>` : '', S.show.off && S.gg ? `<span style="--c:var(--accent)">separatrix</span>` : '', S.show.pos ? `<span style="--c:var(--pos)">+T</span>` : '', S.show.neg ? `<span style="--c:var(--neg)">−T</span>` : '', S.show.fire ? `<span style="--c:var(--accent)">path: chattering</span>` : ''].join('') : '';
   el('paneCap').innerHTML = S.pane === 'phase'
-    ? 'Pitch rate against pitch. Dashed: each run\'s switching line, with its sliding segment shaded; a cross marks where the run was captured. Faint: the curves the satellite follows with the thruster off, at +T and at −T.'
+    ? 'Pitch rate against pitch. Dashed: each run\'s switching line, with PD\'s sliding segment shaded, or the parabola\'s braking curve; a cross marks where a PD run was captured or a parabola met its curve. Faint: the curves the satellite follows with the thruster off, at +T and at −T.'
     : 'For the edited run\'s start, the time to stay within 0.1° for every slope λ of a PD switching line. Too gentle a line slides slowly; too steep a one misses its small sliding region and overshoots first.';
   syncSpeed();
 }
@@ -1373,6 +1443,8 @@ numBox('kp', (v) => { if (v >= 0) S.runs[S.edit].kp = v; });
 numBox('kd', (v) => { if (v >= 0) S.runs[S.edit].kd = v; });
 numBox('lam', (v) => { const D = S.runs[S.edit]; if (v > 0) { if (!(D.kd > 0)) D.kd = 50; D.kp = +(v * D.kd).toPrecision(6); } });
 numBox('th0', (v) => { if (Number.isFinite(v)) S.runs[S.edit].th0 = v; });
+numBox('aerr', (v) => { if (v > -90) S.runs[S.edit].aerr = v; });
+el('wc').addEventListener('change', (e) => { const x = e.target.value.trim(), v = parseFloat(x); const D = S.runs[S.edit]; if (x === '') D.wc = Infinity; else if (v >= 0) D.wc = v; D.name = ''; edited(); rebuild(); });
 numBox('w0', (v) => { if (Number.isFinite(v)) S.runs[S.edit].w0 = v; });
 el('chkGG').addEventListener('change', (e) => { S.gg = e.target.checked; edited(); rebuild(); });
 [['chkOff', 'off'], ['chkPos', 'pos'], ['chkNeg', 'neg'], ['chkLine', 'line'], ['chkFire', 'fire'], ['chkLabels', 'labels']].forEach(([id, k]) => el(id).addEventListener('change', (e) => { S.show[k] = e.target.checked; syncInputs(); drawPane(); }));
@@ -1399,6 +1471,8 @@ const PRESETS = {
   tumble: { plant: APP, dur: 5800, tab: 'th', zoom: 'wide', runs: [{ law: 'off', w0: 0.06, name: 'off, 0.06°/s' }, { law: 'off', w0: 0.075, name: 'off, 0.075°/s' }, { law: 'off', w0: 0.09, name: 'off, 0.09°/s' }] },
   ratio: { plant: APP, dur: 500, tab: 'th', zoom: 'fit', runs: [{ kp: 0.1, kd: 5, name: 'kp 0.1, kd 5' }, { kp: 1, kd: 50, name: 'kp 1, kd 50' }, { kp: 10, kd: 500, name: 'kp 10, kd 500' }] },
   fast: { plant: APP, dur: 1800, tab: 'log', zoom: 'fit', runs: [{ kp: 2.5, w0: 1 }, { kp: 0.75, w0: 1 }, { kp: 0.25, w0: 1 }] },
+  coast: { plant: APP, dur: 60, tab: 'on', zoom: 'fit', runs: [{ kp: 5, th0: -1, w0: 0.085, name: 'PD, λ 0.1' }, { law: 'para', wc: 0, th0: -1, w0: 0.085, name: 'coast, then brake' }, { law: 'para', wc: 0, aerr: 10, th0: -1, w0: 0.085, name: 'same, α̂ 10% high' }] },
+  optimal: { plant: APP, dur: 600, tab: 'on', zoom: 'fit', runs: [{ kp: 2.5, name: 'PD, λ 0.05' }, { law: 'para', wc: Infinity, name: 'time-optimal' }, { law: 'para', wc: 0.1, name: 'parabola, coast 0.1°/s' }] },
 };
 function applyPreset(name) {
   currentPreset = name;
