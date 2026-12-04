@@ -188,6 +188,8 @@ a.btn { text-decoration: none; display: inline-block; }
 .viewport, .pane { position: relative; min-height: 0; background: var(--view); overflow: hidden; }
 #gl, #pp { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
 #pp { touch-action: none; }
+#pp.grab { cursor: grab; }
+#pp.panning { cursor: grabbing; }
 .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .vlabel {
   position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; text-align: center;
@@ -369,6 +371,7 @@ table.modes td { white-space: normal; }
             <dt><kbd>0</kbd> <kbd>T</kbd> <kbd>S</kbd></dt><dd>Iso, top or side view</dd>
             <dt><kbd>P</kbd></dt><dd>Next pane</dd>
             <dt><kbd>Z</kbd></dt><dd>History: whole run or the last few seconds</dd>
+            <dt>Scroll</dt><dd>Phase plane: zoom about the pointer; over an axis, or with <kbd>Shift</kbd> for the rate axis, one axis only. Drag to pan, double-click to fit</dd>
             <dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Edit run 1, 2 or 3</dd>
           </dl>
         </div>
@@ -727,7 +730,7 @@ const S = {
   runs: [mkRun({}), mkRun({}), mkRun({})],
   edit: 0, shown: [true, true, true],
   speed: 1, playing: !reduceMotion,
-  pane: 'df', pp: 'late', zoom: false,
+  pane: 'df', pp: 'late', view: null, zoom: false,
   show: { pred: true, labels: true },
 };
 let currentPreset = 'l39';
@@ -1083,6 +1086,7 @@ function drawBode() {
   ctx.strokeStyle = COL.rule; ctx.strokeRect(m.l + 0.5, m.t + 0.5, pw - 1, ph1 - 1); ctx.strokeRect(m.l + 0.5, t2 + 0.5, pw - 1, ph2 - 1);
 }
 /* the phase plane in rad and rad/s, scaled to whatever is on show, with each run's switching line and deadband strip */
+let PV = null;   // the phase-plane view last drawn, with its frame, for the wheel and drag
 function drawPhase() {
   const ctx = pctx2, { W, H } = canvasSetup(ppCv, ctx, COL.view);
   if (!COL.ink) return;
@@ -1091,19 +1095,29 @@ function drawPhase() {
   const vis = [0, 1, 2].filter((r) => S.shown[r]), late = S.pp === 'late';
   const fine = lateWin() <= RCAP * RDT * 0.98, t0 = simT - lateWin();
   const pts = (r, f) => { if (late && fine) { const R = RB[r]; for (let k = 0; k < R.n; k++) { const j = ringAt(R, k); if (R.t[j] >= t0) f(R.th[j], R.w[j]); } } else for (let i = 0; i < hN; i++) { if (late && Ht[i] < t0) continue; f(PPa[r].th[i], PPa[r].w[i]); } };
-  let xm = 0, wm = 0; vis.forEach((r) => pts(r, (a, b) => { xm = Math.max(xm, Math.abs(a)); wm = Math.max(wm, Math.abs(b)); }));
-  if (late) vis.forEach((r) => { const D = S.runs[r]; if (D.d > 0) { xm = Math.max(xm, 1.2 * D.d / Math.max(D.kp, 1e-300) * (xm > 0 ? 0 : 1)); } });
-  if (!(xm > 0)) xm = 1e-6; if (!(wm > 0)) wm = 1e-7;
-  const xr = 1.15 * xm, yr = 1.15 * wm;
-  const ex = Math.floor(Math.log10(xr)), ey = Math.floor(Math.log10(yr)), sx = Math.pow(10, ex), sy = Math.pow(10, ey);
-  const X = (v) => m.l + (v + xr) / (2 * xr) * pw, Yp = (v) => m.t + (yr - v) / (2 * yr) * ph;
+  let cx = 0, cy = 0, xr, yr;
+  if (S.view) ({ cx, cy, xr, yr } = S.view);
+  else {
+    let xm = 0, wm = 0; vis.forEach((r) => pts(r, (a, b) => { xm = Math.max(xm, Math.abs(a)); wm = Math.max(wm, Math.abs(b)); }));
+    if (late) vis.forEach((r) => { const D = S.runs[r]; if (D.d > 0) { xm = Math.max(xm, 1.2 * D.d / Math.max(D.kp, 1e-300) * (xm > 0 ? 0 : 1)); } });
+    if (!(xm > 0)) xm = 1e-6; if (!(wm > 0)) wm = 1e-7;
+    xr = 1.15 * xm; yr = 1.15 * wm;
+  }
+  PV = { cx, cy, xr, yr, m, pw, ph };
+  const x0 = cx - xr, x1 = cx + xr, y0 = cy - yr, y1 = cy + yr;
+  // tick labels in multiples of a power of ten, named in the axis title
+  const ex = Math.floor(Math.log10(Math.max(Math.abs(x0), Math.abs(x1)))), ey = Math.floor(Math.log10(Math.max(Math.abs(y0), Math.abs(y1)))), sx = Math.pow(10, ex), sy = Math.pow(10, ey);
+  const X = (v) => m.l + (v - x0) / (2 * xr) * pw, Yp = (v) => m.t + (y1 - v) / (2 * yr) * ph;
   ctx.font = MONO; ctx.textBaseline = 'middle'; ctx.lineWidth = 1;
-  const xt = ticksOf(-xr / sx, xr / sx, pw / 70), yt = ticksOf(-yr / sy, yr / sy, ph / 34);
+  const xt = ticksOf(x0 / sx, x1 / sx, pw / 70), yt = ticksOf(y0 / sy, y1 / sy, ph / 34);
   ctx.strokeStyle = COL.rule; ctx.beginPath();
   xt.v.forEach((v) => { const x = Math.round(X(v * sx)) + 0.5; ctx.moveTo(x, m.t); ctx.lineTo(x, m.t + ph); });
   yt.v.forEach((v) => { const y = Math.round(Yp(v * sy)) + 0.5; ctx.moveTo(m.l, y); ctx.lineTo(m.l + pw, y); });
   ctx.stroke();
-  ctx.strokeStyle = COL.muted; ctx.globalAlpha = 0.7; ctx.beginPath(); ctx.moveTo(m.l, Math.round(Yp(0)) + 0.5); ctx.lineTo(m.l + pw, Math.round(Yp(0)) + 0.5); ctx.moveTo(Math.round(X(0)) + 0.5, m.t); ctx.lineTo(Math.round(X(0)) + 0.5, m.t + ph); ctx.stroke(); ctx.globalAlpha = 1;
+  ctx.strokeStyle = COL.muted; ctx.globalAlpha = 0.7; ctx.beginPath();
+  if (y0 <= 0 && y1 >= 0) { ctx.moveTo(m.l, Math.round(Yp(0)) + 0.5); ctx.lineTo(m.l + pw, Math.round(Yp(0)) + 0.5); }
+  if (x0 <= 0 && x1 >= 0) { ctx.moveTo(Math.round(X(0)) + 0.5, m.t); ctx.lineTo(Math.round(X(0)) + 0.5, m.t + ph); }
+  ctx.stroke(); ctx.globalAlpha = 1;
   ctx.fillStyle = COL.muted; ctx.textAlign = 'center'; xt.v.forEach((v) => ctx.fillText(fx(v, xt.d), X(v * sx), m.t + ph + 12));
   ctx.textAlign = 'right'; yt.v.forEach((v) => ctx.fillText(fx(v, yt.d), m.l - 6, Yp(v * sy)));
   ctx.textAlign = 'left'; ctx.fillText(`pitch rate θ̇, rad/s × ${pow10(ey)}`, 8, m.t - 14); ctx.textAlign = 'right'; ctx.fillText(`pitch θ, rad × ${pow10(ex)}`, m.l + pw, m.t + ph + 26);
@@ -1111,10 +1125,10 @@ function drawPhase() {
   vis.forEach((r) => {
     const D = S.runs[r], col = COL['run' + r];
     if (!(D.kd > 0)) return;
-    const line = (c, dash, wdt) => { ctx.strokeStyle = col; ctx.setLineDash(dash); ctx.lineWidth = wdt; ctx.beginPath(); ctx.moveTo(X(-xr), Yp((c + D.kp * xr) / D.kd)); ctx.lineTo(X(xr), Yp((c - D.kp * xr) / D.kd)); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1; };
+    const line = (c, dash, wdt) => { ctx.strokeStyle = col; ctx.setLineDash(dash); ctx.lineWidth = wdt; ctx.beginPath(); ctx.moveTo(X(x0), Yp((c - D.kp * x0) / D.kd)); ctx.lineTo(X(x1), Yp((c - D.kp * x1) / D.kd)); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1; };
     line(0, [7, 5], 1.3);
     if (D.d > 0) {
-      ctx.fillStyle = col; ctx.globalAlpha = 0.1; ctx.beginPath(); ctx.moveTo(X(-xr), Yp((D.d + D.kp * xr) / D.kd)); ctx.lineTo(X(xr), Yp((D.d - D.kp * xr) / D.kd)); ctx.lineTo(X(xr), Yp((-D.d - D.kp * xr) / D.kd)); ctx.lineTo(X(-xr), Yp((-D.d + D.kp * xr) / D.kd)); ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+      ctx.fillStyle = col; ctx.globalAlpha = 0.1; ctx.beginPath(); ctx.moveTo(X(x0), Yp((D.d - D.kp * x0) / D.kd)); ctx.lineTo(X(x1), Yp((D.d - D.kp * x1) / D.kd)); ctx.lineTo(X(x1), Yp((-D.d - D.kp * x1) / D.kd)); ctx.lineTo(X(x0), Yp((-D.d - D.kp * x0) / D.kd)); ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
       line(D.d, [2, 3], 1); line(-D.d, [2, 3], 1);
     }
   });
@@ -1383,13 +1397,13 @@ function syncInputs() {
   $$('#runChips [data-run]').forEach((b) => { const r = +b.dataset.run; b.setAttribute('aria-pressed', String(S.shown[r])); b.querySelector('.nm').innerHTML = runName(r); });
   $$('#paneSeg [data-pane]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pane === S.pane)));
   $$('#ppSeg [data-pp]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pp === S.pp)));
-  el('ppSeg').hidden = S.pane !== 'phase';
+  el('ppSeg').hidden = S.pane !== 'phase'; ppCv.classList.toggle('grab', S.pane === 'phase');
   $$('#histTabs [data-q]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.q === PL.q)));
   el('paneTitle').textContent = S.pane === 'df' ? 'Describing function' : S.pane === 'bode' ? 'Loop frequency response' : 'Phase plane';
   el('paneCap').innerHTML = S.pane === 'df'
     ? 'Each run\'s relay gain N(A) against the amplitude of its input (dotted: the ideal relay, 4T/πA). Dashed: the loop\'s gain margin. A limit cycle sits where the curve meets it: filled circle A₂ (stable), open circle A₁ (the threshold). A triangle marks a deadband\'s peak gain, a diamond the amplitude the simulation measured.'
     : S.pane === 'bode' ? 'The linear loop G K e<sup>−st<sub>d</sub></sup>: its gain above, its phase below. The delay drags the phase down; where it reaches −180° (dot), the gain margin is 1/|GK|.'
-      : 'Pitch rate against pitch in rad and rad/s, scaled to fit. Dashed: the switching line; shaded: the deadband strip |kpθ + kdθ̇| ≤ d. "Last seconds" shows the limit cycle itself.';
+      : 'Pitch rate against pitch in rad and rad/s, scaled to fit. Dashed: the switching line; shaded: the deadband strip |kpθ + kdθ̇| ≤ d. "Last seconds" shows the limit cycle itself. Scroll to zoom (over an axis, or with Shift, one axis), drag to pan; double-click or either range button fits again.';
   syncSpeed();
 }
 function speedText() { return `${fg(S.speed, 2)}× · ${fn(S.dur)} s in ${fg(S.dur / S.speed, 2)} s`; }
@@ -1417,7 +1431,32 @@ $$('#runChips [data-run]').forEach((b) => b.addEventListener('click', () => { co
 const PANES = ['df', 'bode', 'phase'];
 function setPane(p) { S.pane = p; syncInputs(); drawPane(); }
 $$('#paneSeg [data-pane]').forEach((b) => b.addEventListener('click', () => setPane(b.dataset.pane)));
-$$('#ppSeg [data-pp]').forEach((b) => b.addEventListener('click', () => { S.pp = b.dataset.pp; syncInputs(); drawPane(); }));
+$$('#ppSeg [data-pp]').forEach((b) => b.addEventListener('click', () => { S.pp = b.dataset.pp; S.view = null; syncInputs(); drawPane(); }));
+/* the wheel zooms the phase plane about the pointer: over an axis, or with Shift for the rate axis, that axis only. A drag pans */
+function setView(v) { S.view = { cx: v.cx, cy: v.cy, xr: clamp(v.xr, 1e-12, 4), yr: clamp(v.yr, 1e-13, 10) }; drawPane(); }
+ppCv.addEventListener('wheel', (e) => {
+  if (S.pane !== 'phase' || !PV) return;
+  const d = e.deltaY || e.deltaX; if (!d) return;
+  e.preventDefault();
+  const { m, pw, ph } = PV, rc = ppCv.getBoundingClientRect(), px = e.clientX - rc.left, py = e.clientY - rc.top;
+  const f = Math.exp(clamp(d * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1), -250, 250) * 0.0015);
+  const onY = px < m.l, onX = py > m.t + ph, kx = e.shiftKey || onY ? 1 : f, ky = onX && !onY ? 1 : f;
+  const vx = PV.cx - PV.xr + 2 * PV.xr * (clamp(px, m.l, m.l + pw) - m.l) / pw, vy = PV.cy + PV.yr - 2 * PV.yr * (clamp(py, m.t, m.t + ph) - m.t) / ph;
+  const xr = clamp(PV.xr * kx, 1e-12, 4), yr = clamp(PV.yr * ky, 1e-13, 10);
+  setView({ cx: vx - (vx - PV.cx) * xr / PV.xr, cy: vy - (vy - PV.cy) * yr / PV.yr, xr, yr });
+}, { passive: false });
+let pan = null;
+ppCv.addEventListener('pointerdown', (e) => { if (S.pane !== 'phase' || !PV || e.button !== 0) return; pan = { x: e.clientX, y: e.clientY, v: { cx: PV.cx, cy: PV.cy, xr: PV.xr, yr: PV.yr }, pw: PV.pw, ph: PV.ph, moved: false }; ppCv.setPointerCapture(e.pointerId); });
+ppCv.addEventListener('pointermove', (e) => {
+  if (!pan) return;
+  const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+  if (!pan.moved && Math.hypot(dx, dy) < 4) return;
+  pan.moved = true; ppCv.classList.add('panning');
+  setView({ cx: pan.v.cx - 2 * pan.v.xr * dx / pan.pw, cy: pan.v.cy + 2 * pan.v.yr * dy / pan.ph, xr: pan.v.xr, yr: pan.v.yr });
+});
+const endPan = () => { pan = null; ppCv.classList.remove('panning'); };
+ppCv.addEventListener('pointerup', endPan); ppCv.addEventListener('pointercancel', endPan);
+ppCv.addEventListener('dblclick', () => { if (S.pane === 'phase') { S.view = null; drawPane(); } });
 function setTab(q) { PL.q = q; syncInputs(); drawPlot(); }
 $$('#histTabs [data-q]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.q)));
 function setZoom(z) { S.zoom = z; setLegend(); drawPlot(); }
@@ -1440,7 +1479,7 @@ function applyPreset(name) {
   const p = PRESETS[name];
   Object.assign(S, p.plant); S.dur = p.dur;
   S.runs = p.runs.map((o) => mkRun(o));
-  S.shown = [true, true, true]; S.pane = p.pane; S.pp = 'late';
+  S.shown = [true, true, true]; S.pane = p.pane; S.pp = 'late'; S.view = null;
   S.speed = p.speed; S.zoom = p.zoom;
   PL.q = p.tab;
   rebuild(); fit();
