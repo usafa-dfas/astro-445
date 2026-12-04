@@ -217,7 +217,10 @@ table.sum td.k { color: var(--muted); white-space: nowrap; }
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px;
   padding: 8px 12px; border-top: 1px solid var(--rule); background: var(--panel);
 }
-.transport .speed { display: flex; align-items: center; gap: 8px; min-width: 170px; flex: 0 1 230px; }
+.transport .speed { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; }
+.transport .speed input[type=range] { width: 150px; flex: 0 1 150px; min-width: 80px; }
+.transport .speed input[type=number] { width: 64px; flex: none; }
+.transport .speedX { margin-left: -5px; font-family: var(--f-num); font-size: 13px; color: var(--muted); }
 .transport .speed > label { font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .transport output, .tclock { font-family: var(--f-num); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tclock { margin-left: auto; font-size: 14px; }
@@ -568,6 +571,7 @@ kbd { font-family: var(--f-num); font-size: 12px; border: 1px solid var(--rule);
       <div class="speed">
         <label for="speedR">Speed</label>
         <input type="range" id="speedR" min="-1" max="3" step="0.01" aria-label="Animation speed relative to real time">
+        <input type="number" id="speedN" min="0.1" max="1000" step="any" aria-label="Simulation speed, times real time" title="Type a speed, times real time, from 0.1 to 1000"><span class="speedX" aria-hidden="true">×</span>
         <output id="speedOut"></output>
       </div>
       <div class="tclock"><span class="sym">t</span> = <span id="tOut">0</span> s</div>
@@ -1776,7 +1780,7 @@ function syncInputs() {
 const setBox = (id, v) => { const b = el(id); if (document.activeElement !== b) b.value = v; };
 function syncSunInputs() { setBox('azR', S.sunAz); setBox('azN', fmt(S.sunAz)); setBox('elR', S.sunEl); setBox('elN', fmt(S.sunEl)); }
 function speedText() { const s = S.speed; return (s < 10 ? s.toFixed(1) : s.toFixed(0)) + '×'; }
-function syncSpeed() { el('speedR').value = Math.log10(S.speed); el('speedOut').textContent = speedText(); }
+function syncSpeed() { el('speedR').value = Math.log10(S.speed); speedShow(); }
 PAIRS.forEach(([rid, nid, key, mn, log]) => {
   const r = el(rid), n = el(nid);
   const set = (v) => {
@@ -1806,7 +1810,10 @@ $$('[data-om]').forEach((b) => b.addEventListener('click', () => { S.omega = +b.
 $$('#sceneSeg [data-scene]').forEach((b) => b.addEventListener('click', () => { S.scene = b.dataset.scene; rebuild(); }));
 $$('[data-su]').forEach((c) => c.addEventListener('change', () => { S.suite[c.dataset.su] = c.checked; lastCard = ''; updateReadouts(); }));
 $$('[data-sensor]').forEach((b) => b.addEventListener('click', () => setSensor(b.dataset.sensor)));
-el('speedR').addEventListener('input', () => { S.speed = Math.pow(10, +el('speedR').value); el('speedOut').textContent = speedText(); });
+el('speedR').addEventListener('input', () => { S.speed = Math.pow(10, +el('speedR').value); speedShow(); });
+/* the speed box shows the speed to three figures, and the readout the rest; a typed speed is held to the slider's range */
+function speedShow() { el('speedOut').textContent = speedText().replace(/^[^×]*×\s*/, ''); const b = el('speedN'); if (document.activeElement !== b) b.value = String(+S.speed.toPrecision(3)); }
+el('speedN').addEventListener('change', () => { const b = el('speedN'), r = el('speedR'), v = parseFloat(b.value); if (v > 0) { S.speed = clamp(v, Math.pow(10, +r.min), Math.pow(10, +r.max)); r.value = Math.log10(S.speed); } b.value = String(+S.speed.toPrecision(3)); speedShow(); });
 
 function setPlaying(on) {
   S.playing = on;
